@@ -13,6 +13,12 @@ Kartentyp: `custom:raumwerk-card`
 - **Für jedes Gerät:** passt sich Desktop, Tablet (auch als Wandpanel) und Handy an – große Touch-Ziele bei Fingerbedienung, kompakte Leiste mit Menü, iPhone-Safe-Area; per Tastatur bedienbar (Pfeiltasten wählen Geräte, Enter schaltet, Esc schließt) und mit Namen/Zuständen für Screenreader.
 - **Visueller Editor:** Wände, Türen, Fenster, Räume, Lampen, Sensoren und Möbel zeichnen; Raster/Einrasten, Rückgängig, Zwischenablage, Hintergrundbild zum Nachzeichnen, mehrere Etagen.
 
+## Räume bedienen
+
+Tippe auf eine freie Stelle im Raum. Bei mehr als fünf automatisch zugeordneten Einträgen zeigt **Übersicht** bis zu fünf Geräte aus unterschiedlichen Gruppen. Über **Alle** kannst du nach Namen oder Entitäts-ID suchen. Markiere bis zu fünf Einträge mit einem Stern, um nur diese Favoriten beim Öffnen zu sehen. Entfernst du den letzten Stern, erscheint wieder die automatische Übersicht. Favoriten werden pro Browser, Dashboard-Quelle, Etage und Raum gespeichert. Manuelle Listen in `areas[].entities` behalten ihren Umfang und ihre Reihenfolge.
+
+In 2D und in der Schrägansicht zoomst du mit zwei Fingern. Hebe einen Finger ab, um den vergrößerten Plan mit dem anderen weiterzuschieben. Auf schmalen Bildschirmen führt **Gesamt** zum ganzen Plan zurück.
+
 ## Installation über HACS (Custom Repository)
 1. HACS → ⋮ → *Benutzerdefinierte Repositories* → `https://github.com/acix1234/raumwerk` eintragen, Kategorie **Dashboard**.
 2. „Raumwerk“ installieren und Home Assistant im Browser neu laden (Cache leeren).

@@ -3,7 +3,7 @@
  * Plan-Daten liegen in der Kartenkonfiguration (plan: {walls, openings, furniture, items, areas}), Einheit cm.
  * Ideen u. a. von Easy Floorplan (MIT, nicosandller) – eigener Code, keine Übernahme.
  */
-const RW_VERSION = "0.23.0";
+const RW_VERSION = "0.24.0";
 // Heatmap-Farbskalen (Wert → RGB)
 const HEAT = {
   temperature: { label: "Temperatur", stops: [[16, [70, 130, 230]], [19, [80, 185, 215]], [21, [110, 200, 120]], [23.5, [245, 181, 68]], [26, [232, 100, 74]]] },
@@ -527,7 +527,9 @@ class Raumwerk extends HTMLElement {
     if (!this._root) this._init();
     this._onResize = () => {
       const w = this.clientWidth;
-      if (this._portrait() !== this._isPortrait || (w && this._bw && Math.abs(w - this._bw) / this._bw > 0.2)) this._build();
+      // Die Bildschirmtastatur verkleinert die Höhe, ändert aber nicht die Ausrichtung.
+      const keyboard = !this._panel.hidden && !this._psearch.hidden && w === this._bw;
+      if ((!keyboard && this._portrait() !== this._isPortrait) || (w && this._bw && Math.abs(w - this._bw) / this._bw > 0.2)) this._build();
       else { this._barFit(); this._fit(); }
     };
     window.addEventListener("resize", this._onResize);
@@ -536,6 +538,7 @@ class Raumwerk extends HTMLElement {
     if (window.ResizeObserver && !this._ro) { this._ro = new ResizeObserver(() => this._onResize()); this._ro.observe(this); }
   }
   disconnectedCallback() {
+    this._cancelHold?.();
     window.removeEventListener("resize", this._onResize);
     clearInterval(this._kt); this._kt = null; clearInterval(this._walkT);
     cancelAnimationFrame(this._vacRaf || 0); this._vacRaf = 0;
@@ -571,7 +574,7 @@ class Raumwerk extends HTMLElement {
     this._root = this.attachShadow({ mode: "open" });
     this._root.innerHTML = `<style>${STYLE}</style>
       <ha-card><div class="wrap">
-        <div class="bar" role="toolbar" aria-label="Grundriss-Steuerung"><div class="seg" role="group" aria-label="Ansicht"><button data-v="2d" aria-label="2D-Ansicht">2D</button><button data-v="tilt" aria-label="Schrägansicht">Schräg</button><button data-v="3d" aria-label="3D-Ansicht">3D</button></div><button class="morb" aria-label="Mehr" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" width="20" height="20"><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/></svg></button><div class="opts"><select class="hb" hidden aria-label="Ansicht"></select><select class="rz" aria-label="Bereich"></select><button class="rain" hidden></button><button class="outb" title="Außenbereich ein/aus" aria-label="Außenbereich">🌳 Außen</button><button class="cine" hidden title="Kino-Modus" aria-label="Kino-Modus">🎬<span class="lbl"> Kino</span></button><button class="ttb" title="Zeitreise" aria-label="Zeitreise">⏱<span class="lbl"> Zeitreise</span></button><button class="sunb" title="Sonnenstudie" aria-label="Sonnenstudie">☀<span class="lbl"> Sonnenstudie</span></button><button class="brb" title="Licht-Pinsel" aria-label="Licht-Pinsel">🖌<span class="lbl"> Licht-Pinsel</span></button><select class="lv" hidden aria-label="Etage"></select><button class="roofb" hidden aria-label="Dach">🏠<span class="lbl"> Dach</span></button></div></div>
+        <div class="bar" role="toolbar" aria-label="Grundriss-Steuerung"><div class="seg" role="group" aria-label="Ansicht"><button data-v="2d" aria-label="2D-Ansicht">2D</button><button data-v="tilt" aria-label="Schrägansicht">Schräg</button><button data-v="3d" aria-label="3D-Ansicht">3D</button></div><button class="morb" aria-label="Mehr" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" width="20" height="20"><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/></svg></button><button class="zhome" aria-label="Ganzen Plan anzeigen" hidden>Gesamt</button><div class="opts"><select class="hb" hidden aria-label="Ansicht"></select><select class="rz" aria-label="Bereich"></select><button class="rain" hidden></button><button class="outb" title="Außenbereich ein/aus" aria-label="Außenbereich">🌳 Außen</button><button class="cine" hidden title="Kino-Modus" aria-label="Kino-Modus">🎬<span class="lbl"> Kino</span></button><button class="ttb" title="Zeitreise" aria-label="Zeitreise">⏱<span class="lbl"> Zeitreise</span></button><button class="sunb" title="Sonnenstudie" aria-label="Sonnenstudie">☀<span class="lbl"> Sonnenstudie</span></button><button class="brb" title="Licht-Pinsel" aria-label="Licht-Pinsel">🖌<span class="lbl"> Licht-Pinsel</span></button><select class="lv" hidden aria-label="Etage"></select><button class="roofb" hidden aria-label="Dach">🏠<span class="lbl"> Dach</span></button></div></div>
         <div class="legend" hidden></div>
         <div class="info"><div class="wx" hidden></div><div class="ppl" hidden></div></div>
         <div class="ttbadge" hidden></div>
@@ -583,13 +586,22 @@ class Raumwerk extends HTMLElement {
         <div class="brush" role="region" aria-label="Licht-Pinsel" hidden><div class="tth"><button class="bx">✓ Fertig</button><label class="bgl"><input type="checkbox" class="bgrad"> Verlauf</label><span class="bsel"></span><span class="blab">Über die Lampen streichen</span></div><div class="bsw" role="group" aria-label="Farbe"></div><div class="bri"><span>Helligkeit</span><input class="bbri" type="range" min="5" max="100" step="5" value="80" aria-label="Helligkeit"><b class="bbv">80 %</b></div></div>
         <div class="bpad" aria-hidden="true" hidden><svg class="bsvg"><defs><filter id="bblur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter></defs><g class="bstr"></g><g class="blamps"></g></svg></div>
         <div class="stage"></div>
-        <div class="panel" role="dialog" aria-label="Raum" hidden><div class="ph"><span class="pt"></span><button class="pwv" title="Wandansicht" aria-label="Wandansicht">▦ Wände</button><button class="px" aria-label="Schließen">✕</button></div><div class="pb"></div></div>
+        <div class="panel" role="dialog" aria-labelledby="room-title" hidden>
+          <div class="ph"><div class="ptitle"><span class="pt" id="room-title"></span><div class="pstats"></div></div>
+            <button class="pwv" title="Wandansicht" aria-label="Wandansicht">Wände</button><button class="px" aria-label="Schließen">✕</button>
+          </div>
+          <div class="ptabs" role="group" aria-label="Raumliste" hidden><button class="pquick">Übersicht</button><button class="pall">Alle</button></div>
+          <input class="psearch" type="search" aria-label="Im Raum suchen" placeholder="Name oder Entitäts-ID" autocomplete="off" hidden>
+          <div class="pb"></div>
+        </div>
         <div class="toast" role="status" aria-live="polite" hidden></div>
         <div class="mpop" role="dialog" aria-label="Läuft gerade" hidden><div class="ch"><b></b><span class="cs"></span><button class="mfull" title="Details" aria-label="Details">⛶</button><button class="mx" aria-label="Schließen">✕</button></div><div class="mbody"></div></div>
         <div class="campop" role="dialog" aria-label="Kamera" hidden><div class="ch"><b></b><span class="cs"></span><button class="cfull" title="Kameradialog" aria-label="Kameradialog">⛶</button><button class="cx" aria-label="Schließen">✕</button></div><div class="cimg"><img alt=""></div><div class="cev"></div></div>
       </div></ha-card>`;
     this._stage = this._root.querySelector(".stage");
     this._panel = this._root.querySelector(".panel");
+    this._zoomHome = this._root.querySelector(".zhome");
+    this._zoomHome.onclick = () => { this._ctlClose(); this._focusArea(null); };
     this._root.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => this._switchView(b.dataset.v)));
     this._root.querySelector(".lv").addEventListener("change", (ev) => { this._lvl = +ev.target.value; try { localStorage.setItem("jg-level", this._lvl); } catch (e) {} this._zKeep = null; this._camKeep = null; this._build(); });
     this._root.querySelector(".cbx").addEventListener("click", () => this._ctlClose());
@@ -609,6 +621,14 @@ class Raumwerk extends HTMLElement {
       try { localStorage.setItem("jg-heat", this._heat || ""); } catch (e) {}
       this._build();
     });
+    this._psearch = this._panel.querySelector(".psearch");
+    this._psearch.oninput = () => { this._renderPanel(); this._panel.querySelector(".pb").scrollTop = 0; };
+    for (const [sel, all] of [[".pquick", false], [".pall", true]]) {
+      this._panel.querySelector(sel).onclick = () => {
+        this._panelAll = all; this._psearch.value = ""; this._renderPanel();
+        this._panel.querySelector(".pb").scrollTop = 0;
+      };
+    }
     this._root.querySelector(".px").addEventListener("click", () => this._closePanel());
     this._root.querySelector(".pwv").addEventListener("click", () => { this._panelMode = this._panelMode === "walls" ? null : "walls"; this._wallI = 0; this._panelSig = null; this._renderPanel(); });
     this._root.querySelector(".rz").addEventListener("change", (ev) => this._focusArea(ev.target.value));
@@ -706,6 +726,7 @@ class Raumwerk extends HTMLElement {
     this._buildToken = (this._buildToken || 0) + 1;
     this._dispose3d();
     cancelAnimationFrame(this._vacRaf || 0); this._vacRaf = 0; this._vac = null;
+    this._cancelHold?.();
     this._closePanel(true);
     const k = this._config.kiosk;
     this._root.querySelector(".bar").hidden = !!(k && k.hide_controls) || !!this._config.edit3d;
@@ -718,6 +739,7 @@ class Raumwerk extends HTMLElement {
     this._barFit();
     const ob = this._root.querySelector(".outb"); ob.classList.toggle("on", this._outOn !== false); ob.hidden = !!this._config.edit3d || !(this._m || this._model()).areas.some((a) => a.outdoor) && this._outOn !== false;
     this._root.querySelector(".morb").classList.toggle("alert", !this._root.querySelector(".rain").hidden);
+    this._zoomHome.hidden = true;
     this._ctlClose(); this._taps = []; this._clusters = [];
     if (this._view === "3d") { this._bind = {}; this._last = {}; this._build3d(m); return; }
     const tilt = this._view === "tilt";
@@ -779,13 +801,14 @@ class Raumwerk extends HTMLElement {
         el("polygon", { points: f2.pts.map((q) => q.join(",")).join(" "), fill: `url(#${id2})`, class: "floor2" }, a.outdoor ? outG : roomsG);
       }
       if (a.hide_label) return;
-      const fs = 11.5 * this._unit * (this._config.label_scale || 1);
+      const fs = (this._narrow ? 12.5 : 11.5) * this._unit * (this._config.label_scale || 1);
       const bx = a.points.map((q) => q[0]), by = a.points.map((q) => q[1]);
       let lx = Math.min(...bx) + 16, ly = Math.min(...by) + 16 + fs;
       if (a.label) [lx, ly] = a.label;
       else if (!pointInPoly(lx + 5, ly, a.points)) { const c = centroid(a.points); lx = c[0]; ly = c[1]; }
       const sc = P(lx, ly);
       const t = el("text", { x: sc[0], y: sc[1], class: "rlabel", "font-size": fs }, labelG);
+      t.style.fontSize = "calc(" + fs + "px * var(--rw-label-scale, 1))";
       el("tspan", { x: sc[0], dy: 0 }, t).textContent = a.name;
       const hk = this._labelKind(a);
       if (hk) {
@@ -2118,6 +2141,11 @@ class Raumwerk extends HTMLElement {
     const apply = () => {
       svg.setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
       this._zk = vb.w / vb0.w; this._zKeep = { key, vb: { ...vb } };
+      // Beim Vergrößern bleiben Raumnamen, Geräte und ihre Trefferflächen überschaubar.
+      svg.style.setProperty("--rw-label-scale", Math.min(1, 1.4 * this._zk));
+      svg.style.setProperty("--rw-icon-scale", Math.min(1, 1.5 * this._zk));
+      this._zoomHome.hidden = !this._narrow || this._zk >= 0.999;
+      if (this._zk >= 0.999) { this._focusId = null; this._root.querySelector(".rz").value = ""; }
       svg.style.touchAction = this._zk < 0.999 ? "none" : "pan-y"; // Zwei Finger zoomen den Plan, nicht die Seite
       svg.classList.toggle("zoomed", this._zk < 0.999); svg.classList.toggle("zin", this._zk < 0.45);
       if (!this._clRaf) this._clRaf = requestAnimationFrame(() => { this._clRaf = 0; this._cluster(); });
@@ -2143,46 +2171,87 @@ class Raumwerk extends HTMLElement {
       vb = { x: (Math.min(...xs) + Math.max(...xs)) / 2 - w / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 - h / 2, w, h };
       limit(); apply();
     };
-    if (this._focusId && !(this._zKeep && this._zKeep.key === key)) { const a = this._m.areas.find((x) => x.id === this._focusId); if (a) requestAnimationFrame(() => this._zoomBox(a.points)); }
+    const initialArea = this._focusId && this._zKeep?.key !== key && this._m.areas.find((x) => x.id === this._focusId);
     svg.addEventListener("wheel", (ev) => {
       if (vb.w >= vb0.w - 0.01 && ev.deltaY > 0) return; // ganz herausgezoomt: Seite normal scrollen lassen
       ev.preventDefault(); this._activity();
       zoomAt(ev.clientX, ev.clientY, Math.exp(clamp(ev.deltaY, -300, 300) * 0.0015));
     }, { passive: false });
-    svg.addEventListener("dblclick", () => { if (this._zk < 0.999) this._zReset(); });
+    this._suppressClick = false;
+    let touch = false;
+    svg.addEventListener("dblclick", (ev) => {
+      if (!touch && !ev.target.closest(".item,.clu") && this._zk < 0.999) this._zReset();
+    });
     const pts = new Map();
     let pan = null, pinch = null;
-    svg.addEventListener("pointerdown", (ev) => {
-      pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    const pair = () => {
+      const [a, b] = pts.values();
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) };
+    };
+    const rebase = () => {
+      pan = pinch = null;
       if (pts.size === 2) {
-        const [a, b] = [...pts.values()];
-        pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) }; pan = null;
-      } else if (this._zk < 0.999 && ev.button === 0) pan = { x: ev.clientX, y: ev.clientY, moved: false, id: ev.pointerId };
+        const mid = pair();
+        pinch = { ...mid, anchor: toSvg(mid.x, mid.y), start: { ...vb } };
+      } else if (pts.size === 1 && this._zk < 0.999) {
+        const [id, p] = pts.entries().next().value;
+        pan = { ...p, id, moved: false };
+      }
+    };
+    svg.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      touch = ev.pointerType === "touch";
+      if (!pts.size) this._suppressClick = false;
+      pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (pts.size >= 2) {
+        this._suppressClick = true;
+        this._cancelHold?.();
+        // Cluster können beim Zoomen aus dem DOM verschwinden.
+        for (const id of pts.keys()) try { svg.setPointerCapture(id); } catch {}
+      }
+      rebase();
     });
     svg.addEventListener("pointermove", (ev) => {
       if (!pts.has(ev.pointerId)) return;
       pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-      if (pinch && pts.size === 2) {
-        const [a, b] = [...pts.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
-        if (d > 0 && pinch.d > 0) zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, pinch.d / d);
-        pinch.d = d; this._suppressClick = true; this._multiT = Date.now(); return;
+      if (pinch) {
+        const mid = pair(), p = pinch.anchor, start = pinch.start;
+        if (!p || !mid.d || !pinch.d) return;
+        // Fixpunkt und Maßstab vom Gestenanfang, unabhängig von der Ereignisreihenfolge.
+        const w = clamp(start.w * pinch.d / mid.d, vb0.w / 8, vb0.w);
+        const k = w / start.w, r = svg.getBoundingClientRect();
+        const scale = Math.max(w / r.width, (start.h * k) / r.height);
+        vb = { x: p.x - (p.x - start.x) * k - (mid.x - pinch.x) * scale,
+               y: p.y - (p.y - start.y) * k - (mid.y - pinch.y) * scale, w, h: start.h * k };
+        limit(); apply(); return;
       }
       if (!pan || pan.id !== ev.pointerId) return;
       const dx = ev.clientX - pan.x, dy = ev.clientY - pan.y;
       if (!pan.moved && Math.hypot(dx, dy) < 6) return;
+      if (!pan.moved) {
+        this._cancelHold?.();
+        try { svg.setPointerCapture(ev.pointerId); } catch {}
+      }
       pan.moved = true; this._suppressClick = true;
       const r = svg.getBoundingClientRect(), s = Math.max(vb.w / r.width, vb.h / r.height);
       vb.x -= dx * s; vb.y -= dy * s; pan.x = ev.clientX; pan.y = ev.clientY;
       limit(); apply();
     });
     const end = (ev) => {
-      pts.delete(ev.pointerId);
-      if (pts.size < 2) pinch = null;
-      if (pan && pan.id === ev.pointerId) { if (pan.moved) this._panEnd = Date.now(); pan = null; }
-      if (!pts.size) setTimeout(() => (this._suppressClick = false), 60);
+      if (!pts.delete(ev.pointerId)) return;
+      rebase();
     };
-    svg.addEventListener("pointerup", end); svg.addEventListener("pointercancel", end);
-    apply();
+    // Auch ein vom Gerätesymbol abgefangenes pointerup muss den Finger entfernen.
+    svg.addEventListener("pointerup", end, true);
+    svg.addEventListener("pointercancel", end, true);
+    svg.addEventListener("lostpointercapture", (ev) => {
+      if (ev.target === svg && !svg.hasPointerCapture(ev.pointerId)) end(ev);
+    });
+    svg.addEventListener("click", (ev) => {
+      if (this._suppressClick) ev.stopPropagation();
+    }, true);
+    if (initialArea) this._zoomBox(initialArea.points);
+    else apply();
   }
   // Auto (z. B. im Carport): sichtbar, wenn erkannt; lädt = grüner Schein + Leistung
   _carState(it) {
@@ -2390,7 +2459,7 @@ class Raumwerk extends HTMLElement {
       });
       if (best) show(best.it);
     };
-    svg.addEventListener("focus", () => { if (!this._kbFocusPtr) show(this._kbCur); });
+    svg.addEventListener("focus", () => { if (!this._kbFocusPtr && svg.matches(":focus-visible")) show(this._kbCur); });
     svg.addEventListener("pointerdown", () => { this._kbFocusPtr = true; ring.style.display = "none"; setTimeout(() => (this._kbFocusPtr = false), 0); });
     svg.addEventListener("blur", () => (ring.style.display = "none"));
     svg.addEventListener("keydown", (ev) => {
@@ -2808,7 +2877,8 @@ class Raumwerk extends HTMLElement {
     else this._act(it.entity, "homeassistant", "toggle", {}, it.name);
   }
   _tapOk(down, ev) {
-    return down && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) < 9 && performance.now() - down.t < 550 && Date.now() - (this._panEnd || 0) > 350 && Date.now() - (this._multiT || 0) > 400;
+    // Nur die laufende Geste unterdrücken. Der nächste echte Tipp darf sofort folgen.
+    return down && !this._suppressClick && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) < 9 && performance.now() - down.t < 550;
   }
   _ctlShow(it, cx, cy) {
     const box = this._root.querySelector(".cbub"), wr = this._root.querySelector(".wrap").getBoundingClientRect();
@@ -4282,10 +4352,21 @@ class Raumwerk extends HTMLElement {
     if (this._safe()) {
       // sicher: Ziehen verschiebt immer den Plan, Tippen öffnet die Steuerblase, Halten = Details
       let sd = null, lt = null;
-      grp.addEventListener("pointerdown", (ev) => { sd = { x: ev.clientX, y: ev.clientY, t: performance.now() }; clearTimeout(lt); lt = setTimeout(() => { if (sd) { sd = null; this._moreInfo(it.entity); } }, 600); });
-      grp.addEventListener("pointermove", (ev) => { if (sd && Math.hypot(ev.clientX - sd.x, ev.clientY - sd.y) > 9) { clearTimeout(lt); sd = null; } });
-      grp.addEventListener("pointerup", (ev) => { clearTimeout(lt); if (this._tapOk(sd, ev)) { ev.stopPropagation(); this._tapItem(ev, it); } sd = null; });
-      grp.addEventListener("pointercancel", () => { clearTimeout(lt); sd = null; });
+      const cancel = () => { clearTimeout(lt); sd = null; if (this._cancelHold === cancel) this._cancelHold = null; };
+      grp.addEventListener("pointerdown", (ev) => {
+        if (!ev.isPrimary && ev.isTrusted) return;
+        this._cancelHold?.(); this._cancelHold = cancel;
+        sd = { x: ev.clientX, y: ev.clientY, t: performance.now(), id: ev.pointerId };
+        lt = setTimeout(() => { cancel(); this._moreInfo(it.entity); }, 600);
+      });
+      grp.addEventListener("pointermove", (ev) => { if (sd && Math.hypot(ev.clientX - sd.x, ev.clientY - sd.y) > 9) cancel(); });
+      grp.addEventListener("pointerup", (ev) => {
+        const tap = sd?.id === ev.pointerId && this._tapOk(sd, ev);
+        cancel();
+        if (tap) this._tapItem(ev, it);
+      });
+      grp.addEventListener("pointercancel", cancel);
+      grp.addEventListener("lostpointercapture", cancel);
       grp.addEventListener("click", (ev) => ev.stopPropagation());
       return;
     }
@@ -4368,27 +4449,88 @@ class Raumwerk extends HTMLElement {
     if (!h.entities) return out;
     for (const eid in h.entities) {
       const e = h.entities[eid];
-      if (e.hidden || e.entity_category) continue;
+      if (e.hidden || e.hidden_by || e.disabled_by || e.entity_category) continue;
       const dev = e.device_id && h.devices ? h.devices[e.device_id] : null;
       const area = e.area_id || (dev && dev.area_id);
       if (area === areaId && h.states[eid]) out.push(eid);
     }
-    const order = ["light", "switch", "climate", "media_player", "cover", "fan", "vacuum", "binary_sensor", "sensor", "plant"];
+    const order = ["light", "climate", "cover", "media_player", "switch", "fan", "vacuum", "input_boolean", "lock", "binary_sensor", "sensor", "plant", "scene"];
     const rank = (eid) => { const i = order.indexOf(eid.split(".")[0]); return i < 0 ? 99 : i; };
-    return out.sort((a, b) => rank(a) - rank(b) || this._name(a).localeCompare(this._name(b)));
+    const collator = this._roomCollator ??= new Intl.Collator("de", { numeric: true });
+    return out.sort((a, b) => rank(a) - rank(b) || collator.compare(this._name(a), this._name(b)));
   }
   _name(eid) {
     const st = this._hass.states[eid];
     return (st && st.attributes.friendly_name) || eid;
   }
-  _openPanel(a) { this._panelArea = a; this._panel.hidden = false; this._renderPanel(); }
+  // Die Übersicht bleibt beim Schalten stabil. Geräte aus dem Plan und verschiedene
+  // Funktionen bekommen Vorrang vor weiteren Einzelleuchten und Messwerten.
+  _roomShortcuts(ids, a) {
+    const mapped = new Set(this._m.items.filter((it) => it.entity && pointInPoly(it.x, it.y, a.points)).map((it) => it.entity));
+    const controls = ["light", "climate", "cover", "media_player", "switch", "fan", "vacuum", "input_boolean", "lock"];
+    const selected = new Set();
+    const add = (e) => { if (e && selected.size < 5) selected.add(e); };
+    const pool = ids.filter((e) => controls.includes(e.split(".")[0]));
+    const onPlan = pool.filter((e) => mapped.has(e));
+    for (const group of [onPlan, pool]) {
+      for (const d of controls) {
+        if (![...selected].some((e) => e.startsWith(d + "."))) add(group.find((e) => e.startsWith(d + ".")));
+      }
+    }
+    onPlan.forEach(add);
+    pool.forEach(add);
+    ids.filter((e) => mapped.has(e) || e.startsWith("binary_sensor.")).forEach(add);
+    if (!selected.size) ids.slice(0, 5).forEach(add);
+    return [...selected];
+  }
+  // Favoriten sind eine lokale Anzeigepräferenz wie Ansicht und Etage.
+  _toggleRoomFavorite(eid, button) {
+    const visible = new Set(this._areaEntities(this._panelArea.ha_area || this._panelArea.id));
+    const favorites = this._roomFavorites = new Set([...this._roomFavorites].filter((e) => visible.has(e)));
+    if (favorites.has(eid)) favorites.delete(eid);
+    else if (favorites.size < 5) favorites.add(eid);
+    else { this._toastMsg("Schon fünf Favoriten. Entferne zuerst einen Stern."); return; }
+    try { localStorage.setItem(this._favoriteKey, JSON.stringify([...favorites])); }
+    catch { this._toastMsg("Favoriten können auf diesem Gerät nicht gespeichert werden."); }
+    this._markRoomFavorite(button, eid);
+    this._renderPanel();
+  }
+  _markRoomFavorite(button, eid) {
+    const active = this._roomFavorites.has(eid);
+    button.setAttribute("aria-pressed", String(active));
+    button.title = active ? "Aus Favoriten entfernen" : "Als Favorit auf diesem Gerät merken";
+    button.setAttribute("aria-label", button.title + " · " + this._name(eid));
+    button.textContent = active ? "★" : "☆";
+  }
+  _openPanel(a) {
+    this._favoriteKey = ["raumwerk", "favorites", this._config.plan_source || location.pathname.split("/")[1], this._lvl, a.id].join(":");
+    this._roomFavorites = new Set();
+    if (!a.entities) {
+      try {
+        const saved = JSON.parse(localStorage.getItem(this._favoriteKey));
+        if (Array.isArray(saved)) this._roomFavorites = new Set(saved.slice(0, 5));
+      } catch {}
+    }
+    this._panelArea = a; this._panelMode = null; this._panelAll = false;
+    this._psearch.value = ""; this._panelSig = null;
+    this._panel.hidden = false; this._renderPanel(); this._panel.querySelector(".pb").scrollTop = 0;
+  }
   _closePanel(silent) { this._panelArea = null; if (this._panel) this._panel.hidden = true; }
   _renderPanel() {
     const a = this._panelArea, h = this._hass;
-    this._root.querySelector(".pt").textContent = a.name;
+    const panel = this._panel, tabs = panel.querySelector(".ptabs");
+    const walls = this._panelMode === "walls" && !a.outdoor;
+    panel.querySelector(".pt").textContent = a.name;
+    panel.querySelector(".pstats").textContent = [a.temperature, a.humidity, a.co2]
+      .map((id) => h.states[id]).filter((s) => s && !OFF_STATES.includes(s.state)).map((s) => this._fmt(s)).join("  ·  ");
+    if (walls) {
+      tabs.hidden = this._psearch.hidden = true; panel.classList.remove("searching");
+    }
     const pb = this._root.querySelector(".pb"), wb = this._root.querySelector(".pwv");
-    wb.hidden = !!a.outdoor; wb.classList.toggle("on", this._panelMode === "walls");
-    if (this._panelMode === "walls" && !a.outdoor) {
+    wb.hidden = !!a.outdoor; wb.classList.toggle("on", walls);
+    wb.setAttribute("aria-pressed", String(walls)); wb.textContent = walls ? "Geräte" : "Wände";
+    wb.setAttribute("aria-label", walls ? "Geräteliste" : "Wandansicht"); wb.title = wb.getAttribute("aria-label");
+    if (walls) {
       const key = "w" + a.id + (this._wallI || 0);
       if (this._panelSig === key && pb.childElementCount) return;
       this._panelSig = key; pb.innerHTML = this._wallView(a);
@@ -4397,32 +4539,78 @@ class Raumwerk extends HTMLElement {
       return;
     }
     const ids = a.entities ? [].concat(a.entities).filter((e) => h.states[e]) : this._areaEntities(a.ha_area || a.id);
-    const sig = ids.map((e) => e + (h.states[e] && h.states[e].state)).join("|");
-    if (sig === this._panelSig && pb.childElementCount) return;
-    this._panelSig = sig;
-    if (!ids.length) { pb.innerHTML = `<div class="empty">Keine Geräte in diesem Bereich.</div>`; return; }
-    const toggles = ["light", "switch", "fan", "input_boolean"];
-    pb.innerHTML = "";
-    for (const eid of ids) {
-      const st = h.states[eid], dom = eid.split(".")[0];
-      const row = document.createElement("div");
-      row.className = "row" + (st.state === "on" ? " on" : "") + (OFF_STATES.includes(st.state) ? " offline" : "");
-      const nm = this._name(eid).replace(new RegExp("^" + a.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*", "i"), "") || this._name(eid);
-      let right;
-      if (toggles.includes(dom) && !OFF_STATES.includes(st.state)) {
-        right = `<button class="tg ${st.state === "on" ? "on" : ""}" role="switch" aria-checked="${st.state === "on"}" aria-label="${this._esc(nm)}"><span></span></button>`;
-      } else if (dom === "climate") {
-        const cur = st.attributes.current_temperature, tgt = st.attributes.temperature;
-        right = `<span class="val">${cur != null ? cur + "°" : ""}${tgt != null ? ` → ${tgt}°` : ""}</span>`;
-      } else {
-        right = `<span class="val">${this._esc(dom === "sensor" ? this._fmt(st) : h.formatEntityState ? h.formatEntityState(st) : st.state)}</span>`;
+    // Manuelle Listen sind verbindlich, auch in Reihenfolge und Umfang.
+    const compact = !a.entities && ids.length > 5;
+    const all = compact && this._panelAll;
+    tabs.hidden = !compact;
+    const favorites = [...this._roomFavorites].filter((e) => ids.includes(e));
+    const quick = tabs.querySelector(".pquick");
+    quick.setAttribute("aria-pressed", String(!all));
+    quick.textContent = favorites.length ? "Favoriten (" + favorites.length + ")" : "Übersicht";
+    const more = tabs.querySelector(".pall");
+    more.setAttribute("aria-pressed", String(all)); more.textContent = "Alle (" + ids.length + ")";
+    this._psearch.hidden = !all && !(a.entities && ids.length > 8);
+    const query = this._psearch.hidden ? "" : this._psearch.value.trim().toLowerCase();
+    panel.classList.toggle("searching", !this._psearch.hidden);
+    const list = compact && !all ? (favorites.length ? favorites : this._roomShortcuts(ids, a)) : ids;
+    const shown = query ? list.filter((e) => (this._name(e) + " " + e).toLowerCase().includes(query)) : list;
+    const sig = JSON.stringify([a.id, all, shown]);
+    const rebuild = this._panelSig !== sig;
+    if (rebuild) {
+      this._panelSig = sig; pb.replaceChildren(); this._panelRows = [];
+      if (!shown.length) {
+        pb.innerHTML = '<div class="empty" role="status">' + (query ? "Keine Treffer in diesem Raum." : "Keine Geräte in diesem Bereich.") + '</div>';
+        return;
       }
-      row.innerHTML = `<span class="nm">${this._esc(nm)}</span>${right}`;
-      row.addEventListener("click", (ev) => {
-        if (ev.target.closest(".tg")) { this._act(eid, "homeassistant", "toggle"); return; }
-        this._moreInfo(eid);
-      });
-      pb.appendChild(row);
+    }
+    const headings = {light:"Licht", climate:"Heizung & Klima", cover:"Beschattung", media_player:"Medien", switch:"Schalter",
+      fan:"Lüftung", vacuum:"Saugroboter", input_boolean:"Helfer", lock:"Schlösser", binary_sensor:"Kontakte & Meldungen",
+      sensor:"Messwerte", plant:"Pflanzen", scene:"Szenen"};
+    let lastGroup;
+    for (const [index, eid] of shown.entries()) {
+      const st = h.states[eid], dom = eid.split(".")[0];
+      if (rebuild) {
+        const group = headings[dom] || "Weitere";
+        if (all && group !== lastGroup) {
+          const label = document.createElement("h3"); label.textContent = group; pb.appendChild(label); lastGroup = group;
+        }
+        const row = document.createElement("div");
+        row.innerHTML = '<button class="pdetail"><span class="nm"></span><span class="val"></span></button>';
+        row.firstChild.onclick = () => this._moreInfo(eid);
+        if (all) {
+          const star = document.createElement("button"); star.className = "pstar";
+          star.onclick = () => this._toggleRoomFavorite(eid, star);
+          this._markRoomFavorite(star, eid);
+          row.prepend(star);
+        }
+        if (["light", "switch", "fan", "input_boolean"].includes(dom)) {
+          const sw = document.createElement("button");
+          sw.className = "tg"; sw.setAttribute("role", "switch"); sw.innerHTML = "<span></span>";
+          sw.onclick = () => this._act(eid, "homeassistant", "toggle");
+          row.appendChild(sw);
+        }
+        this._panelRows.push(row); pb.appendChild(row);
+      }
+      // Zustandsänderungen ersetzen weder die Liste noch das fokussierte Element.
+      const row = this._panelRows[index];
+      if (row._state === st) continue;
+      row._state = st;
+      const offline = OFF_STATES.includes(st.state), on = st.state === "on";
+      row.className = "row" + (on ? " on" : "") + (offline ? " offline" : "");
+      const nm = this._name(eid).replace(new RegExp("^" + a.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*", "i"), "") || this._name(eid);
+      row.querySelector(".nm").textContent = nm;
+      const sw = row.querySelector(".tg"), val = row.querySelector(".val");
+      const formatted = h.formatEntityState ? h.formatEntityState(st) : st.state;
+      if (sw) {
+        sw.hidden = offline; sw.classList.toggle("on", on);
+        sw.setAttribute("aria-checked", String(on)); sw.setAttribute("aria-label", nm);
+      }
+      if (offline) val.textContent = formatted;
+      else if (sw) val.textContent = "";
+      else if (dom === "climate") {
+        const {current_temperature: cur, temperature: tgt} = st.attributes;
+        val.textContent = [cur, tgt].filter((v) => v != null).map((v) => v + "°").join(" → ") || formatted;
+      } else val.textContent = dom === "sensor" ? this._fmt(st) : formatted;
     }
   }
   _esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
@@ -4591,8 +4779,10 @@ svg.dark .glows{mix-blend-mode:screen}
 .bri{display:flex;gap:10px;align-items:center}.bri input{flex:1;accent-color:#ffb347}.bri b{min-width:44px;text-align:right}
 @media (max-width:600px){.bsw button{width:30px;height:30px}.blab{display:none}}
 .item .ic{transition:transform .25s ease}
-svg.calm .item:not(.on):not(.run) .ic{transform:scale(.36)}
-svg.calm .item:not(.on):not(.run) .ic .glyph,svg.calm .item.dev:not(.run) .ic .emo{opacity:0}
+.item>.ic,.item>.touch{scale:var(--rw-icon-scale,1)}
+.rlabel{stroke-width:calc(3px * var(--rw-label-scale,1))}
+svg.calm:not(.zin) .item:not(.on):not(.run) .ic{transform:scale(.36)}
+svg.calm:not(.zin) .item:not(.on):not(.run) .ic .glyph,svg.calm:not(.zin) .item.dev:not(.run) .ic .emo{opacity:0}
 svg.calm.zin .item .ic{transform:none}svg.calm.zin .item .ic .glyph,svg.calm.zin .item.dev .ic .emo{opacity:1}
 .paint2d{pointer-events:none}.floor2{pointer-events:none}.paintf{pointer-events:none}
 .lv{border:0;background:var(--secondary-background-color,rgba(127,127,127,.15));color:var(--secondary-text-color,#b3aca3);font:600 12px/1 var(--paper-font-body1_-_font-family,system-ui);padding:8px 10px;border-radius:999px}.lv[hidden]{display:none}
@@ -4636,6 +4826,8 @@ svg.skin-mono .room{fill:#3a3a3a!important}svg.skin-mono .room.out{fill:#2a2a2a!
 .opts{display:contents}.outb{border:0;background:var(--secondary-background-color,rgba(127,127,127,.15));color:var(--secondary-text-color,#b3aca3);font:600 12px/1 var(--paper-font-body1_-_font-family,system-ui);padding:9px 12px;border-radius:999px;cursor:pointer;opacity:.6}.outb.on{opacity:1}.outb[hidden]{display:none}
 .wrap.narrow .morb{display:flex}
 .wrap.cbar .morb{display:flex}
+.zhome{background:var(--secondary-background-color,rgba(127,127,127,.15));color:var(--primary-text-color,#ece6dd);border:0;border-radius:22px;min-height:44px;padding:0 12px;font:600 13px system-ui;cursor:pointer}
+@media(max-width:350px){.wrap.narrow .seg button{padding-inline:10px}.wrap.narrow .zhome{padding:0 8px}}
 .wrap.narrow .bar{position:relative;flex-wrap:nowrap;justify-content:center;padding:8px 8px 4px;max-width:none}
 .wrap.cbar .bar{position:relative;flex-wrap:nowrap;justify-content:center;padding:8px 8px 4px;max-width:none}
 .wrap.narrow .opts{display:none;position:absolute;top:46px;right:8px;z-index:6;flex-direction:column;align-items:stretch;gap:6px;padding:10px;min-width:200px;border-radius:16px;background:var(--ha-card-background,var(--card-background-color,#1f1e1d));box-shadow:0 10px 30px rgba(0,0,0,.45)}
@@ -4646,7 +4838,36 @@ svg.skin-mono .room{fill:#3a3a3a!important}svg.skin-mono .room.out{fill:#2a2a2a!
 .wrap.cbar .info{position:static;flex-direction:row;flex-wrap:wrap;justify-content:center;margin:0 0 4px}.wrap.cbar .info .wx,.wrap.cbar .info .ppl{margin:0;position:static}
 .wrap.narrow svg:not(.zin) .dval{display:none}
 .wrap.narrow .panel{top:auto;left:0;right:0;bottom:0;width:auto;max-height:72%;border-left:0;border-radius:20px 20px 0 0;box-shadow:0 -12px 30px rgba(0,0,0,.35);animation:jgup .22s ease-out}
-.wrap.narrow .panel .ph::before{content:"";position:absolute;left:50%;top:6px;width:40px;height:4px;border-radius:2px;background:var(--divider-color,rgba(127,127,127,.4));transform:translateX(-50%)}.wrap.narrow .panel .ph{position:relative}
+.panel .pstar{width:44px;height:44px;flex:none;margin-left:-9px;margin-right:-5px;padding:0;background:none;color:var(--secondary-text-color,#b3aca3);border:0;cursor:pointer;font:24px/1 system-ui}
+.panel .pstar[aria-pressed=true]{color:var(--jg-accent,#f5b544)}
+.panel .ph{gap:8px;padding:12px 14px 8px;flex:none}
+.panel .ptitle{flex:1;min-width:0;overflow-wrap:anywhere}
+.panel .pt{font-size:19px;letter-spacing:-.3px}
+.panel .pstats{color:var(--secondary-text-color,#b3aca3);font:500 13px/1.5 system-ui}
+.panel .pwv{margin:0;flex:none}.panel .px{flex:none}
+.panel .ptabs{display:flex;margin:0 16px 4px;gap:18px;border-bottom:1px solid var(--divider-color,rgba(127,127,127,.2));flex:none}
+.panel .ptabs[hidden]{display:none}
+.ptabs button{background:none;border:0;border-bottom:3px solid transparent;padding:2px 2px 0;min-height:44px;font:600 14px system-ui;color:var(--secondary-text-color,#b3aca3);cursor:pointer}
+.ptabs button[aria-pressed=true]{border-color:var(--jg-accent,#f5b544);color:var(--primary-text-color,#ece6dd)}
+.panel .psearch{margin:6px 16px;flex:none;min-width:0;min-height:44px;border:1px solid var(--divider-color,rgba(127,127,127,.2));border-radius:11px;background:var(--secondary-background-color,rgba(127,127,127,.15));color:var(--primary-text-color,#ece6dd);padding:0 12px;font:400 16px system-ui}
+.panel .psearch::placeholder{color:var(--secondary-text-color,#b3aca3)}
+.panel .pb{padding:0 10px 8px;overscroll-behavior:contain;min-height:0}
+.pb h3{margin:14px 8px 4px;font:650 13px system-ui;color:var(--secondary-text-color,#b3aca3)}
+.panel .row{padding:0 6px;min-height:50px;cursor:default;gap:8px}
+.panel .pdetail{display:flex;align-items:center;min-height:48px;flex:1;min-width:0;gap:8px;justify-content:space-between;text-align:left;background:none;border:0;font:500 15px/1.3 system-ui;color:inherit;padding:5px 2px;cursor:pointer}
+.panel .nm{overflow-wrap:anywhere;white-space:normal}
+.panel .val{max-width:48%;overflow-wrap:anywhere;white-space:normal;text-align:right;font-size:14px;font-variant-numeric:tabular-nums}
+.panel .val:empty{display:none}
+.panel .tg{width:48px;height:44px;background:transparent}
+.panel .tg::before{content:"";position:absolute;inset:9px 2px;border-radius:20px;background:var(--disabled-color,#666)}
+.panel .tg.on::before{background:var(--jg-accent,#f5b544)}
+.panel .tg span{width:20px;height:20px;top:12px;left:5px}
+.panel .tg.on span{transform:translateX(18px)}
+.panel .row.offline{opacity:1;color:var(--secondary-text-color,#b3aca3)}
+.wrap.narrow .panel{max-height:min(100%,max(72%,380px))}
+.wrap.narrow .panel.searching{height:100%}
+.wrap.narrow .panel.searching .pb{flex:1}
+.panel:not([hidden])~.toast{pointer-events:none;z-index:5}
 @keyframes jgup{from{transform:translateY(40%);opacity:.3}}
 .cbub{position:absolute;z-index:7;width:270px;padding:12px;border-radius:18px;background:var(--ha-card-background,var(--card-background-color,#1f1e1d));color:var(--primary-text-color,#f2ede6);box-shadow:0 12px 34px rgba(0,0,0,.5);font:500 13px var(--paper-font-body1_-_font-family,system-ui);animation:jgin .15s ease-out}.cbub[hidden]{display:none}
 .cbub.dock{left:8px!important;right:8px;bottom:8px;top:auto!important;width:auto;border-radius:20px}
